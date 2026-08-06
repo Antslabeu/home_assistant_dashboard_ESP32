@@ -35,6 +35,7 @@ The Raspberry Pi renders the dashboard, while the ESP32 is responsible only for 
         │ Dashboard Generator    │
         │                        │
         │ dashboard.bin          │
+        │ mightmode.bin          │
         │ dashboard.json         │
         │ settings.json          │
         └──────────┬─────────────┘
@@ -64,13 +65,18 @@ The Raspberry Pi renders the dashboard, while the ESP32 is responsible only for 
 src/
 │
 ├── main.cpp
-├── Config.h
+├── config.h
+|
+├── DeviceContext.h
+├── states.h
 │
 ├── NetworkManager.*
+├── Helper.*
 ├── ClockManager.*
+├── TemperatureManager.*
 ├── DashboardDownloader.*
 ├── DisplayManager.*
-├── OTAUpdate.*
+├── OTAManager.*
 │
 └── Helpers/
 ```
