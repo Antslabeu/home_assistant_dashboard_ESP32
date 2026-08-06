@@ -35,7 +35,7 @@ The Raspberry Pi renders the dashboard, while the ESP32 is responsible only for 
         │ Dashboard Generator    │
         │                        │
         │ dashboard.bin          │
-        │ mightmode.bin          │
+        │ nightmode.bin          │
         │ dashboard.json         │
         │ settings.json          │
         └──────────┬─────────────┘
@@ -77,8 +77,6 @@ src/
 ├── DashboardDownloader.*
 ├── DisplayManager.*
 ├── OTAManager.*
-│
-└── Helpers/
 ```
 
 ---
@@ -88,12 +86,12 @@ src/
 ```cpp
 enum class DeviceState
 {
-    Starting,
-    ConnectingWifi,
+    CheckingDashboard,
     DownloadingDashboard,
+    DownloadingNighmodeBin,
     UpdatingDisplay,
-    Running,
-    NightMode,
+    CheckingTime,
+    DownloadingSettings,
     Error
 };
 ```
@@ -102,7 +100,7 @@ enum class DeviceState
 
 ## Dashboard Files
 
-### dashboard.bin
+### dashboard.bin and nightmode.bin
 
 Raw 1-bit framebuffer.
 
