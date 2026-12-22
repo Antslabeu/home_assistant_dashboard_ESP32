@@ -16,3 +16,17 @@ enum class DisplayUpdateMode
     Dashboard,
     NightMode
 };
+
+enum class PanelError : uint8_t
+{
+    None     = 0,
+
+    WiFi     = 1,
+    DNS      = 2,
+    NTP      = 3,
+    HTTP     = 4,
+    JSON     = 5,
+    BIN      = 6,
+
+    Internal = 99
+};

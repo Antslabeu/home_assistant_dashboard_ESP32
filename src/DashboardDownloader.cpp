@@ -5,6 +5,7 @@
 #include <WiFiClient.h>
 #include <ArduinoJson.h>
 #include "config.h"
+#include <WiFiClientSecure.h>
 
 bool DashboardDownloader::DownloadJson(String& json)
 {
@@ -64,20 +65,40 @@ bool DashboardDownloader::DownloadSettings(String& json)
     return true;
 }
 
-bool DashboardDownloader::DownloadBin(std::vector<uint8_t>& binaryData)
+bool DashboardDownloader::DownloadBin(
+    std::vector<uint8_t>& binaryData,
+    const String& expectedSha)
 {
-    const bool success = DownloadFile(
+    if (!DownloadFile(
         Config::DashboardBinUrl,
         "application/octet-stream",
         Config::DashboardBinarySize,
         Config::DashboardBinarySize,
-        binaryData
-    );
+        binaryData))
+    {
+        return false;
+    }
 
-    if (!success)
+    const mbedtls_md_info_t* mdInfo = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+
+    unsigned char hash[32];
+
+    if (mdInfo == nullptr || mbedtls_md(mdInfo, binaryData.data(), binaryData.size(), hash) != 0)
     {
         binaryData.clear();
-        return false;
+        return Fail(PanelError::Internal, "SHA256 calculation failed");
+    }
+
+    char calculatedSha[65] = {};
+
+    for (size_t i = 0; i < 32; i++) snprintf(calculatedSha + i * 2, 3, "%02x", static_cast<unsigned>(hash[i]));
+    
+
+    if (expectedSha != calculatedSha)
+    {
+        binaryData.clear();
+
+        return Fail(PanelError::BIN, "SHA256 mismatch");
     }
 
     return true;
@@ -102,96 +123,71 @@ bool DashboardDownloader::DownloadNighthBin(std::vector<uint8_t>& binaryData)
     return true;
 }
 
+bool DashboardDownloader::Fail(PanelError error, const char* reason)
+{
+    lastError = error;
+    Serial.printf("[Downloader] E%02u: %s\n", static_cast<unsigned>(error), reason);
+    return false;
+}
+
 bool DashboardDownloader::DownloadFile(
     const char* url,
     const char* expectedContentType,
     const size_t expectedSize,
     const size_t maximumSize,
-    std::vector<uint8_t>& output
-)
+    std::vector<uint8_t>& output)
 {
+    lastError = PanelError::None;
     output.clear();
 
-    if (WiFi.status() != WL_CONNECTED)
-    {
-        Serial.println("Download failed: Wi-Fi is not connected.");
-        return false;
-    }
+    const PanelError fileError = expectedSize > 0 ? PanelError::BIN : PanelError::JSON;
+
+    if (WiFi.status() != WL_CONNECTED) return Fail(PanelError::HTTP, "WiFi disconnected");
 
     WiFiClient client;
     HTTPClient http;
+
+    auto fail = [&](PanelError error, const char* reason)
+    {
+        output.clear();
+        http.end();
+
+        return Fail(error, reason);
+    };
 
     http.setConnectTimeout(Config::HttpConnectionTimeoutMs);
     http.setTimeout(Config::HttpReadTimeoutMs);
 
     if (!http.begin(client, url))
     {
-        Serial.println("Download failed: HTTP client initialization failed.");
-        return false;
+        return fail(PanelError::HTTP, "HTTP initialization failed");
     }
 
-    const char* headerKeys[] = { "Content-Type" };
-    http.collectHeaders(headerKeys, sizeof(headerKeys) / sizeof(headerKeys[0]));
+    const char* headers[] = {"Content-Type"};
 
-    const int httpStatusCode = http.GET();
+    http.collectHeaders(headers, 1);
 
-    if (httpStatusCode != HTTP_CODE_OK)
+    const int status = http.GET();
+
+    if (status != HTTP_CODE_OK)
     {
-        Serial.print("Download failed. HTTP status: ");
-        Serial.println(httpStatusCode);
-
-        http.end();
-        return false;
+        Serial.printf("[HTTP] Status: %d\n", status);
+        return fail(PanelError::HTTP, "Invalid HTTP response");
     }
 
-    const String contentType = http.header("Content-Type");
-
-    if (!contentType.startsWith(expectedContentType))
-    {
-        Serial.print("Download failed: expected Content-Type ");
-        Serial.print(expectedContentType);
-        Serial.print(", received ");
-        Serial.println(contentType);
-
-        http.end();
-        return false;
-    }
+    if (!http.header("Content-Type").startsWith(expectedContentType)) return fail(fileError, "Invalid Content-Type");
+    
 
     const int contentLength = http.getSize();
 
-    if (contentLength <= 0)
-    {
-        Serial.println(
-            "Download failed: missing or invalid Content-Length."
-        );
-
-        http.end();
-        return false;
-    }
+    if (contentLength <= 0) return fail(fileError, "Invalid Content-Length");
+    
 
     const size_t fileSize = static_cast<size_t>(contentLength);
 
-    if (expectedSize > 0 && fileSize != expectedSize)
-    {
-        Serial.print("Download failed: expected ");
-        Serial.print(expectedSize);
-        Serial.print(" bytes, received ");
-        Serial.print(fileSize);
-        Serial.println(" bytes.");
-
-        http.end();
-        return false;
-    }
-
-    if (maximumSize > 0 && fileSize > maximumSize)
-    {
-        Serial.print("Download failed: file exceeds maximum size of ");
-        Serial.print(maximumSize);
-        Serial.println(" bytes.");
-
-        http.end();
-        return false;
-    }
+    if (expectedSize > 0 && fileSize != expectedSize) return fail(fileError, "Unexpected file size");
+    if (maximumSize > 0 && fileSize > maximumSize) return fail(fileError, "Maximum file size exceeded");
+    
 
     try
     {
@@ -199,107 +195,77 @@ bool DashboardDownloader::DownloadFile(
     }
     catch (...)
     {
-        Serial.println(
-            "Download failed: could not allocate memory."
-        );
-
-        output.clear();
-        http.end();
-        return false;
+        return fail(PanelError::Internal, "Memory allocation failed");
     }
 
-    WiFiClient* stream = http.getStreamPtr();
+    auto* stream = http.getStreamPtr();
 
-    if (stream == nullptr)
-    {
-        Serial.println("Download failed: response stream is unavailable.");
-
-        output.clear();
-        http.end();
-        return false;
-    }
+    if (stream == nullptr) return fail(PanelError::HTTP, "Response stream unavailable");
+    
 
     size_t totalBytesRead = 0;
     uint32_t lastDataTime = millis();
 
     while (totalBytesRead < fileSize)
     {
-        const size_t availableBytes = stream->available();
+        int available = stream->available();
 
-        if (availableBytes > 0)
+        if (available > 0)
         {
-            const size_t remainingBytes = fileSize - totalBytesRead;
+            const size_t remaining = fileSize - totalBytesRead;
 
             const size_t bytesToRead = min(
-                min(availableBytes, remainingBytes),
+                min(static_cast<size_t>(available), remaining),
                 Config::ReadBufferSize
             );
 
-            const size_t bytesRead = stream->readBytes(
-                output.data() + totalBytesRead,
-                bytesToRead
-            );
+            const size_t bytesRead = stream->readBytes(output.data() + totalBytesRead, bytesToRead);
 
-            if (bytesRead == 0)
-            {
-                Serial.println(
-                    "Download failed: stream returned no data."
-                );
-
-                output.clear();
-                http.end();
-                return false;
-            }
+            if (bytesRead == 0) return fail(PanelError::HTTP, "Stream read failed");
 
             totalBytesRead += bytesRead;
             lastDataTime = millis();
         }
         else
         {
-            if (millis() - lastDataTime >= Config::HttpReadTimeoutMs)
-            {
-                Serial.println(
-                    "Download failed: response read timeout."
-                );
-
-                output.clear();
-                http.end();
-                return false;
-            }
-
+            if (!http.connected() || millis() - lastDataTime >= Config::HttpReadTimeoutMs) return fail(PanelError::HTTP, "Incomplete response or timeout");
             delay(1);
         }
     }
 
     http.end();
 
-    if (totalBytesRead != fileSize)
-    {
-        Serial.print("Download failed: read ");
-        Serial.print(totalBytesRead);
-        Serial.print(" of ");
-        Serial.print(fileSize);
-        Serial.println(" bytes.");
-
-        output.clear();
-        return false;
-    }
-
     return true;
 }
 
-bool DashboardDownloader::ParseDashboardJson(const String& json, String& sha256, size_t& size) {
+bool DashboardDownloader::ParseDashboardJson(const String& json, String& sha256, size_t& size)
+{
+    lastError = PanelError::None;
     JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, json);
-    if (error)
+
+    if (deserializeJson(doc, json)) return Fail(PanelError::JSON, "Dashboard JSON parsing failed");
+
+    if (!doc["sha256"].is<const char*>() || !doc["size"].is<size_t>()) return Fail(PanelError::JSON, "Missing or invalid required fields");
+
+    String parsedSha = doc["sha256"].as<String>();
+
+    if (parsedSha.length() != 64) return Fail(PanelError::JSON, "Invalid SHA256 length");
+    
+
+    for (size_t i = 0; i < parsedSha.length(); i++)
     {
-        Serial.print("JSON parse failed: ");
-        Serial.println(error.c_str());
-        return false;
+        if (!isxdigit(static_cast<unsigned char>(parsedSha[i]))) return Fail(PanelError::JSON, "Invalid SHA256 characters");
     }
 
-    sha256 = doc["sha256"].as<String>();
-    size = doc["size"].as<size_t>();
+    size_t parsedSize = doc["size"].as<size_t>();
+
+    if (parsedSize != Config::DashboardBinarySize) return Fail(PanelError::JSON, "Invalid framebuffer size in metadata");
+    
+    parsedSha.toLowerCase();
+
+    sha256 = parsedSha;
+    size = parsedSize;
+
     return true;
 }
 

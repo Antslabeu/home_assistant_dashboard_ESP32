@@ -10,6 +10,7 @@
 #include "config.h"
 #include "Helper.h"
 
+
 // function defines:
 void HandleCheckingDashboard();
 void HandleDownloadingDashboard();
@@ -31,88 +32,138 @@ DisplayManager displayManager;
 OTAManager otaManager;
 
 
-void setup() {
-  Serial.begin(115200);
-  delay(2000);
+PanelError activeError = PanelError::None;
+PanelError displayedError = PanelError::None;
+anelError operationError = PanelError::None;
 
-  Serial.println();
-  Serial.println("================================");
-  Serial.println("ESP_E-Ink_Panel booting...");
-  Serial.println(" ESP32-C3 Startup OK");
-  
-  // temperatureManager.Connect();
-  networkManager.Connect();
-
-  Serial.print("IP address: ");
-  Serial.println(networkManager.GetIP());
-
-  Serial.println();
-  Serial.println("Hardware initialization completed.");
-  Serial.println("================================");
+uint32_t lastOperationErrorTime = 0;
 
 
-  clockManager.Synchronize();
-  Serial.println("clock synchronized");
-  tm currentTime = { 0 };
-  ClockManager::GetCurrentTime(&currentTime);
-  ClockManager::PrintTime(currentTime);
+void setup()
+{
+    Serial.begin(115200);
+    delay(2000);
 
-  otaManager.Begin();
-  Serial.println("OTA ready");
+    Serial.println();
+    Serial.println("================================");
+    Serial.println("ESP_E-Ink_Panel booting...");
+    Serial.println(" ESP32-C3 Startup OK");
 
-
-  dashboardDownloader.DownloadBin(deviceContext.dashboardBinary);
-  dashboardDownloader.DownloadNighthBin(deviceContext.nightmodeBinary);
-
-  displayManager.Begin();
+    displayManager.Begin();
+    networkManager.Begin();
 }
 
 void loop()
 {
-  switch (deviceContext.state)
-  {
-    case DeviceState::CheckingDashboard:      HandleCheckingDashboard();    break;
-    case DeviceState::DownloadingDashboard:   HandleDownloadingDashboard(); break;
-    case DeviceState::DownloadingNighmodeBin: HandlDownloadNightmode();     break;
-    case DeviceState::DownloadingSettings:    HandleDownloadingSettings();  break;
-    case DeviceState::UpdatingDisplay:        HandleUpdatingDisplay();      break;
-    case DeviceState::CheckingTime:           HandleCheckingTime();         break;
-    case DeviceState::Error:                  HandleError();                break;
-    default: deviceContext.state = DeviceState::Error;                      break;
-  }
+    static bool otaStarted = false;
+    static bool ntpStarted = false;
 
+    // network handling
+    networkManager.Handle();
+    if (!networkManager.IsConnected())
+    {
+        ReportError(PanelError::WiFi);
+        delay(100);
+        return;
+    }
 
+    // OTA handling
+    if(!otaStarted)
+    {
+        otaManager.Begin();
+        otaStarted = true;
+    }
+    otaManager.Handle();
 
-  otaManager.Handle();
-  delay(100);
+    // DNS handling
+    if (!networkManager.IsDNSConfigured())
+    {
+        ReportError(PanelError::DNS);
+        delay(100);
+        return;
+    }
+
+    // NTP handling
+    if(!ntpStarted)
+    {
+        clockManager.StartSynchronization();
+        ntpStarted = true;
+    }
+
+    // internal clock handling
+    if (!clockManager.IsTimeValid())
+    {
+        ReportError(PanelError::NTP);
+        delay(100);
+        return;
+    }
+
+    if (activeError != PanelError::None && deviceContext.state != DeviceState::Error)
+    {
+        activeError = PanelError::None;
+
+        if (displayedError != PanelError::None) deviceContext.state = deviceContext.nightModeActive ? DeviceState::DownloadingNighmodeBin : DeviceState::CheckingDashboard;
+    }
+
+    switch (deviceContext.state)
+    {
+        case DeviceState::CheckingDashboard:      HandleCheckingDashboard();      break;
+        case DeviceState::DownloadingDashboard:   HandleDownloadingDashboard();   break;
+        case DeviceState::DownloadingNighmodeBin: HandleDownloadingNighmodeBin(); break;
+        case DeviceState::DownloadingSettings:    HandleDownloadingSettings();    break;
+        case DeviceState::UpdatingDisplay:        HandleUpdatingDisplay();        break;
+        case DeviceState::CheckingTime:           HandleCheckingTime();           break;
+        case DeviceState::Error:                  HandleError();                  break;
+        default: deviceContext.state = DeviceState::Error;                        break;
+    }
+
+    delay(100);
 }
 
-void HandleCheckingDashboard() {
-  static String dashboardJson;
-  if (!dashboardDownloader.DownloadJson(dashboardJson))
-  {
-    Serial.println("error downloading JSON!");
-    return;
-  }
-  if (!dashboardDownloader.ParseDashboardJson(dashboardJson, deviceContext.downloadedSha, deviceContext.jsonBinSize)) {
-    Serial.println("error parsing JSON!");
-    return;
-  }
+void HandleCheckingDashboard()
+{
+    static String dashboardJson;
 
-  if(deviceContext.downloadedSha != deviceContext.displayedSha) deviceContext.state = DeviceState::DownloadingDashboard;
-  else deviceContext.state = DeviceState::CheckingTime;
-  Serial.print("old SHA: "); Serial.println(deviceContext.displayedSha);
-  Serial.print("new SHA: "); Serial.println(deviceContext.downloadedSha);
-  deviceContext.lastDashboardCheck = ClockManager::GetCurrentTimeEpoch();
+    if (!dashboardDownloader.DownloadJson(dashboardJson) || !dashboardDownloader.ParseDashboardJson(dashboardJson, deviceContext.downloadedSha, deviceContext.jsonBinSize))
+    {
+        SetOperationError(dashboardDownloader.GetLastError());
+        return;
+    }
+
+    deviceContext.lastDashboardCheck = ClockManager::GetCurrentTimeEpoch();
+
+    if (deviceContext.downloadedSha != deviceContext.displayedSha)
+    {
+        // Błąd BIN pozostaje aktywny aż do pobrania
+        // prawidłowego obrazu.
+        if (operationError != PanelError::BIN) ClearOperationError();
+
+        deviceContext.state = DeviceState::DownloadingDashboard;
+    }
+    else
+    {
+        ClearOperationError();
+        deviceContext.state = DeviceState::CheckingTime;
+    }
 }
-void HandleDownloadingDashboard() {
-  Serial.println("==== HandleDownloadingDashboard() ====");
-  if(dashboardDownloader.DownloadBin(deviceContext.dashboardBinary))
-  {
+void HandleDownloadingDashboard()
+{
+    if (!dashboardDownloader.DownloadBin(deviceContext.dashboardBinary, deviceContext.downloadedSha))
+    {
+        SetOperationError(dashboardDownloader.GetLastError());
+
+        if (operationError == PanelError::BIN)
+        {
+            // Pobierz również aktualne metadane.
+            deviceContext.state = DeviceState::CheckingDashboard;
+        }
+
+        return;
+    }
+
+    ClearOperationError();
+
     deviceContext.state = DeviceState::UpdatingDisplay;
-    return;
-  }
-  deviceContext.state = DeviceState::CheckingTime;
 }
 void HandlDownloadNightmode()
 {
@@ -124,93 +175,186 @@ void HandlDownloadNightmode()
   }
   deviceContext.state = DeviceState::CheckingTime;
 }
-void HandleUpdatingDisplay() {
-  Serial.println("==== HandleUpdatingDisplay() ====");
-  if(deviceContext.nightModeActive)
-  {
-    displayManager.DisplayBinary(deviceContext.nightmodeBinary, deviceContext);
-  }
-  else 
-  {
-    displayManager.DisplayBinary(deviceContext.dashboardBinary, deviceContext);
-  }
+void HandleUpdatingDisplay()
+{
+    const auto& framebuffer = deviceContext.nightModeActive ? deviceContext.nightmodeBinary : deviceContext.dashboardBinary;
 
-  deviceContext.displayedSha = deviceContext.downloadedSha;
+    const size_t expectedSize = deviceContext.nightModeActive ? Config::NightModeBinarySize : Config::DashboardBinarySize;
 
-  deviceContext.state = DeviceState::CheckingTime;
+    if (framebuffer.size() != expectedSize)
+    {
+        SetOperationError(PanelError::BIN);
+
+        deviceContext.state = deviceContext.nightModeActive ? DeviceState::DownloadingNighmodeBin : DeviceState::CheckingDashboard;
+        return;
+    }
+
+    if (!displayManager.DisplayBinary( framebuffer, deviceContext))
+    {
+        // Oczekiwanie na możliwość odświeżenia.
+        return;
+    }
+    displayedError = PanelError::None;
+
+    if (!deviceContext.nightModeActive) deviceContext.displayedSha = deviceContext.downloadedSha;
+    
+    deviceContext.state = DeviceState::CheckingTime;
 }
 void HandleCheckingTime() {
-  deviceContext.lastReadTemperature = temperatureManager.Read();
+    deviceContext.lastReadTemperature = temperatureManager.Read();
 
-  tm currentTime = { 0 };
-  ClockManager::GetCurrentTime(&currentTime);
+    tm currentTime = { 0 };
+    ClockManager::GetCurrentTime(&currentTime);
 
-  // check if its time to download new settings
-  if(ClockManager::HasElapsed(deviceContext.lastSettingsCheck, Config::intervalSettingsRefresh))
-  {
-    deviceContext.state = DeviceState::DownloadingSettings;
-  }
-  // check if night mode shall be activated
-  if(!deviceContext.nightModeActive && Helper::CheckForNightMode(currentTime, deviceContext.nightmodeStart, deviceContext.nightmodeEnd))
-  {
-    deviceContext.nightModeActive = true;
-    Serial.println("nigh mode activation at time:");
-    ClockManager::PrintTime(currentTime);
-    deviceContext.state = DeviceState::DownloadingNighmodeBin;
-    return;
-  }
-  // check if nigh mode shall be deactivated
-  if(deviceContext.nightModeActive && !Helper::CheckForNightMode(currentTime, deviceContext.nightmodeStart, deviceContext.nightmodeEnd))
-  {
-    deviceContext.nightModeActive = false;
-    Serial.println("nigh mode stop at time:");
-    ClockManager::PrintTime(currentTime);
+    // check if its time to download new settings
+    if(ClockManager::HasElapsed(deviceContext.lastSettingsCheck, Config::intervalSettingsRefresh)) deviceContext.state = DeviceState::DownloadingSettings;
+    
+    // check if night mode shall be activated
+    if(!deviceContext.nightModeActive && Helper::CheckForNightMode(currentTime, deviceContext.nightmodeStart, deviceContext.nightmodeEnd))
+    {
+        deviceContext.nightModeActive = true;
+        Serial.println("nigh mode activation at time:");
+        ClockManager::PrintTime(currentTime);
+        deviceContext.state = DeviceState::DownloadingNighmodeBin;
+        return;
+    }
+    // check if nigh mode shall be deactivated
+    if(deviceContext.nightModeActive && !Helper::CheckForNightMode(currentTime, deviceContext.nightmodeStart, deviceContext.nightmodeEnd))
+    {
+        deviceContext.nightModeActive = false;
+        Serial.println("nigh mode stop at time:");
+        ClockManager::PrintTime(currentTime);
 
-    deviceContext.state = DeviceState::CheckingDashboard;
-    return;
-  }
-  // check if display refresh needed (if in night time do not trigger)
-  if(!deviceContext.nightModeActive && ClockManager::HasElapsed(deviceContext.lastDashboardCheck, Config::intervalCheckDashboard))
-  {
-    Serial.println();
-    Serial.println("CheckingDashboard at time:");
-    ClockManager::PrintTime(currentTime);
+        deviceContext.state = DeviceState::CheckingDashboard;
+        return;
+    }
+    if (displayedError != PanelError::None)
+    {
+        deviceContext.state = deviceContext.nightModeActive ? DeviceState::DownloadingNighmodeBin : DeviceState::CheckingDashboard;
+        return;
+    }
+    // check if display refresh needed (if in night time do not trigger)
+    if(!deviceContext.nightModeActive && ClockManager::HasElapsed(deviceContext.lastDashboardCheck, Config::intervalCheckDashboard))
+    {
+        Serial.println();
+        Serial.println("CheckingDashboard at time:");
+        ClockManager::PrintTime(currentTime);
 
-    deviceContext.state = DeviceState::CheckingDashboard;
-    return;
-  }
-  
+        deviceContext.state = DeviceState::CheckingDashboard;
+        return;
+    }
 }
 
 void HandleDownloadingNighmodeBin()
 {
-  if (dashboardDownloader.DownloadNighthBin(deviceContext.dashboardBinary)) deviceContext.state = DeviceState::UpdatingDisplay;
+    if (!dashboardDownloader.DownloadNighthBin(deviceContext.nightmodeBinary))
+    {
+        SetOperationError(dashboardDownloader.GetLastError());
+        return;
+    }
+
+    ClearOperationError();
+
+    deviceContext.state = DeviceState::UpdatingDisplay;
 }
 
 void HandleDownloadingSettings()
 {
-  Serial.println("==== HandleDownloadingSettings() ====");
+    static String settingsJson;
 
-  static String settingsJson;
-  if (!dashboardDownloader.DownloadSettings(settingsJson))
-  {
-    Serial.println("error downloading JSON!");
-    return;
-  }
-  if (!dashboardDownloader.ParseDashboardSettings(settingsJson, deviceContext.nightmodeStart, deviceContext.nightmodeEnd)) {
-    Serial.println("error parsing JSON!");
-    return;
-  }
+    if (!dashboardDownloader.DownloadSettings(settingsJson) || !dashboardDownloader.ParseDashboardSettings(settingsJson, deviceContext.nightmodeStart, deviceContext.nightmodeEnd))
+    {
+        SetOperationError(dashboardDownloader.GetLastError());
+        return;
+    }
 
-  Serial.print("new nightmode start: "); Serial.println(deviceContext.nightmodeStart);
-  Serial.print("new nightmode eng:   "); Serial.println(deviceContext.nightmodeEnd);
+    deviceContext.lastSettingsCheck = ClockManager::GetCurrentTimeEpoch();
 
-  deviceContext.lastSettingsCheck = ClockManager::GetCurrentTimeEpoch();
+    ClearOperationError();
 
-  deviceContext.state = DeviceState::CheckingTime;
+    deviceContext.state = DeviceState::CheckingTime;
 }
 
 void HandleError() {
-  Serial.println("==== HandleError() ====");
-  while(true) { delay(10000); }
+    Serial.println("==== HandleError() ====");
+    ReportError(PanelError::Internal);
+}
+
+void ReportError(PanelError error)
+{
+    if (activeError != error)
+    {
+        activeError = error;
+
+        if (error == PanelError::None) Serial.println("[SYSTEM] Error cleared");
+        else Serial.printf("[ERROR] E%02u\n", static_cast<unsigned>(error));
+    }
+
+    if (error == PanelError::None) return;
+    if (displayedError == error) return;
+    if (!displayManager.CanRefresh()) return;
+
+    const char* message;
+    const char* troubleshooting;
+
+    switch (error)
+    {
+        case PanelError::WiFi:
+            message = "E01 WIFI DISCONNECTED";
+            troubleshooting = "Check router. Auto reconnect active.";
+            break;
+
+        case PanelError::DNS:
+            message = "E02 DNS NOT CONFIGURED";
+            troubleshooting = "Check AdGuard Home configuration.";
+            break;
+
+        case PanelError::NTP:
+            message = "E03 TIME NOT SYNCHRONIZED";
+            troubleshooting = "Check NTP server availability.";
+            break;
+
+        case PanelError::HTTP:
+            message = "E04 HTTP SERVER UNAVAILABLE";
+            troubleshooting = "Check dashboard.rpi and web server.";
+            break;
+
+        case PanelError::JSON:
+            message = "E05 INVALID JSON";
+            troubleshooting = "Check dashboard.json or settings.json.";
+            break;
+
+        case PanelError::BIN:
+            message = "E06 INVALID BINARY FILE";
+            troubleshooting = "Check framebuffer size and checksum.";
+            break;
+
+        default:
+            message = "E99 INTERNAL ERROR";
+            troubleshooting = "Check Serial logs or use OTA.";
+            break;
+    }
+
+    const String ip = networkManager.IsConnected() ? networkManager.GetIP().toString() : "Unavailable";
+
+    if (displayManager.DisplayError(message, troubleshooting, ip, deviceContext.lastDashboardCheck))
+    {
+        displayedError = error;
+        deviceContext.displayedSha = "";
+    }
+}
+
+void SetOperationError(PanelError error)
+{
+    if (error == PanelError::None) error = PanelError::Internal;
+    
+    operationError = error;
+    lastOperationErrorTime = millis();
+
+    if (error == PanelError::Internal) deviceContext.state = DeviceState::Error;
+}
+
+void ClearOperationError()
+{
+    operationError = PanelError::None;
 }

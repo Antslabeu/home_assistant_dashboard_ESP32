@@ -19,30 +19,16 @@ void ClockManager::PrintTime(tm localTime)
     );
 }
 
-bool ClockManager::Synchronize()
+void ClockManager::StartSynchronization()
 {
-    while (true)
-    {
-        configTzTime(
-            Config::TimeZone,
-            Config::NtpServerPrimary,
-            Config::NtpServerSecondary,
-            Config::NtpServerFallback
-        );
+    configTzTime(
+        Config::TimeZone,
+        Config::NtpServerPrimary,
+        Config::NtpServerSecondary,
+        Config::NtpServerFallback
+    );
 
-        esp_sntp_set_sync_interval(Config::intervalCheckNtp);
-
-        const uint32_t attemptStartTime = millis();
-
-        while (millis() - attemptStartTime < Config::NtpSyncTimeoutMs)
-        {
-            if (IsTimeValid()) return true;
-
-            delay(Config::NtpSyncCheckIntervalMs);
-        }
-
-        delay(Config::RetryDelayMs);
-    }
+    esp_sntp_set_sync_interval(Config::intervalCheckNtp);
 }
 
 bool ClockManager::HasElapsed(const time_t since, const uint32_t seconds)

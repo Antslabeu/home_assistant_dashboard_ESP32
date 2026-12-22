@@ -17,12 +17,11 @@ namespace Config
     }
 
     // wifi settings
-    constexpr const char* WifiSSID          = "Dzik WiFi";
+    constexpr const char* WifiSSID          = "DzikWiFi";
     constexpr const char* WifiPassword      = "Kaszanka";
-    constexpr uint32_t WiFiTimeoutMs        = 5000;
-    constexpr uint32_t WiFiRetryDelayMs     = 1000;
-    constexpr uint32_t WiFiStatusIntervalMs = 500;
-
+    constexpr uint32_t WiFiTimeoutMs        = 15000;
+    constexpr uint32_t WiFiRetryDelayMs     = 5000;
+    constexpr uint32_t DNSCheckIntervalMs   = 5000;
 
     // i2c settings
     constexpr uint8_t PIN_I2C_SDA   = 8;
@@ -42,10 +41,32 @@ namespace Config
 
 
     // Home Assistant settings
-    constexpr const char* DashboardJsonUrl      = "http://192.168.100.121:8088/dashboard.json";
-    constexpr const char* DashboardBinUrl       = "http://192.168.100.121:8088/dashboard.bin";
-    constexpr const char* NightModeBinUrl       = "http://192.168.100.121:8088/nightmode.bin";
-    constexpr const char* DashboardSettingsUrl  = "http://192.168.100.121:8088/settings.json";
+    constexpr const char* CaddyRootCA = R"PEM(
+-----BEGIN CERTIFICATE-----
+MIIBozCCAUqgAwIBAgIRAO1JjNqXQSL9WVNGOzmXKBgwCgYIKoZIzj0EAwIwMDEu
+MCwGA1UEAxMlQ2FkZHkgTG9jYWwgQXV0aG9yaXR5IC0gMjAyNiBFQ0MgUm9vdDAe
+Fw0yNjA0MDQxMjU3MjdaFw0zNjAyMTExMjU3MjdaMDAxLjAsBgNVBAMTJUNhZGR5
+IExvY2FsIEF1dGhvcml0eSAtIDIwMjYgRUNDIFJvb3QwWTATBgcqhkjOPQIBBggq
+hkjOPQMBBwNCAATuihyCVZzDsvzxl6tF+dJ8tXm0mNFsXaXvByVUY+HczGHZ0NUp
+6GbD1bQUeBb62xd9aBkFlzrSQifLoIMPLsOYo0UwQzAOBgNVHQ8BAf8EBAMCAQYw
+EgYDVR0TAQH/BAgwBgEB/wIBATAdBgNVHQ4EFgQUDmMDGVyeIcWUQGdk/+IyGxPU
+8i4wCgYIKoZIzj0EAwIDRwAwRAIgep6I1rr+F8NI4kY/JsZv9BJV7al1PXo0t7Cm
+jPXrOBYCIHSTI0rgyNlIheHfu7tvlZRUDPMwRLz1clWjW/8yJngk
+-----END CERTIFICATE-----
+)PEM";
+
+    constexpr const char* DashboardJsonUrl     = "https://dashboard.rpi/dashboard.json";
+    constexpr const char* DashboardBinUrl      = "https://dashboard.rpi/dashboard.bin";
+    constexpr const char* NightModeBinUrl      = "https://dashboard.rpi/nightmode.bin";
+    constexpr const char* DashboardSettingsUrl = "https://dashboard.rpi/settings.json";
+
+
+    constexpr const uint8_t DnsIP_0   = 192;
+    constexpr const uint8_t DnsIP_1   = 168;
+    constexpr const uint8_t DnsIP_2   = 1;
+    constexpr const uint8_t DnsIP_3   = 120;
+    
+
     constexpr uint32_t HttpConnectionTimeoutMs  = 5000;
     constexpr uint32_t HttpReadTimeoutMs        = 15000;
     constexpr size_t DashboardBinarySize        = 48000;
@@ -59,6 +80,7 @@ namespace Config
     // time interval settings
     constexpr uint32_t intervalCheckDashboard   = 600;                          // 10 minutes
     constexpr uint32_t intervalCheckNtp         = 24UL * 60UL * 60UL * 1000UL;  // 24 hours
-    constexpr uint32_t intervalDisplayRefresh   = 3 * 60;                       // 3 minutes
+    constexpr uint32_t intervalDisplayRefreshMs = 3 * 60 * 1000;                // 3 minutes
     constexpr uint32_t intervalSettingsRefresh  = 30 * 60;                      // 30 minutes
+    constexpr uint32_t ErrorRetryIntervalMs     = 30000;                        // 30 seconds
 }

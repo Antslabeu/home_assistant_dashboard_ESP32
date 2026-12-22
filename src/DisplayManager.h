@@ -10,28 +10,32 @@
 
 class DisplayManager
 {
-public:
-    void Begin();
-    bool DisplayBinary(const std::vector<uint8_t>& framebuffer, DeviceContext& deviceContext);
+    public:
+        void Begin();
+        bool DisplayBinary(const std::vector<uint8_t>& framebuffer, DeviceContext& deviceContext);
+        bool CanRefresh() const;
 
+        bool DisplayError(const char* error, const char* troubleshooting, const String& ip, time_t lastCheck);
 
-private:
-    static constexpr uint16_t DisplayWidth  = 800;
-    static constexpr uint16_t DisplayHeight = 480;
+    private:
+        static constexpr uint16_t DisplayWidth  = 800;
+        static constexpr uint16_t DisplayHeight = 480;
 
-    static constexpr size_t ExpectedImageSize = (DisplayWidth * DisplayHeight) / 8;
+        uint32_t lastRefreshEndMs = 0;
 
-    GxEPD2_BW<GxEPD2_750_T7, GxEPD2_750_T7::HEIGHT> display =
+        static constexpr size_t ExpectedImageSize = (DisplayWidth * DisplayHeight) / 8;
 
-        GxEPD2_BW<GxEPD2_750_T7, GxEPD2_750_T7::HEIGHT>(
-            GxEPD2_750_T7(
-                Config::Display::PinCs,
-                Config::Display::PinDc,
-                Config::Display::PinRst,
-                Config::Display::PinBusy
-            )
-        );
+        GxEPD2_BW<GxEPD2_750_T7, GxEPD2_750_T7::HEIGHT> display =
 
-    void PowerOn();
-    void PowerOff();
+            GxEPD2_BW<GxEPD2_750_T7, GxEPD2_750_T7::HEIGHT>(
+                GxEPD2_750_T7(
+                    Config::Display::PinCs,
+                    Config::Display::PinDc,
+                    Config::Display::PinRst,
+                    Config::Display::PinBusy
+                )
+            );
+
+        void PowerOn();
+        void PowerOff();
 };
