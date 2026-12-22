@@ -9,6 +9,7 @@
 #include "states.h"
 #include "config.h"
 #include "Helper.h"
+#include "DiagnosticsManager.h"
 
 
 // function defines:
@@ -21,9 +22,11 @@ void HandleError();
 void HandleDownloadingNighmodeBin();
 void HandleDownloadingSettings();
 
-void ReportError(PanelError error);
 void SetOperationError(PanelError error);
 void ClearOperationError();
+
+void RenderDiagnosticError();
+
 
 DeviceContext deviceContext;
 
@@ -34,12 +37,8 @@ DashboardDownloader dashboardDownloader;
 DisplayManager displayManager;
 OTAManager otaManager;
 
+DiagnosticsManager diagnosticsManager;
 
-PanelError activeError = PanelError::None;
-PanelError displayedError = PanelError::None;
-PanelError operationError = PanelError::None;
-
-uint32_t lastOperationErrorTime = 0;
 
 
 void setup()
@@ -54,6 +53,9 @@ void setup()
 
     displayManager.Begin();
     networkManager.Begin();
+    diagnosticsManager.Begin();
+
+    Serial.println(" App init OK");
 }
 
 void loop()
@@ -63,9 +65,16 @@ void loop()
 
     // network handling
     networkManager.Handle();
+    
+    diagnosticsManager.Update(
+        networkManager,
+        displayManager,
+        deviceContext
+    );
+
     if (!networkManager.IsConnected())
     {
-        ReportError(PanelError::WiFi);
+        RenderDiagnosticError();
         delay(100);
         return;
     }
@@ -81,7 +90,7 @@ void loop()
     // DNS handling
     if (!networkManager.IsDNSConfigured())
     {
-        ReportError(PanelError::DNS);
+        RenderDiagnosticError();
         delay(100);
         return;
     }
@@ -96,17 +105,18 @@ void loop()
     // internal clock handling
     if (!clockManager.IsTimeValid())
     {
-        ReportError(PanelError::NTP);
+        RenderDiagnosticError();
         delay(100);
         return;
     }
     displayManager.RestoreRefreshTimer();
 
-    if (activeError != PanelError::None && deviceContext.state != DeviceState::Error)
+    // Operation retry
+    if (!diagnosticsManager.CanRetryOperation())
     {
-        activeError = PanelError::None;
-
-        if (displayedError != PanelError::None) deviceContext.state = deviceContext.nightModeActive ? DeviceState::DownloadingNighmodeBin : DeviceState::CheckingDashboard;
+        RenderDiagnosticError();
+        delay(100);
+        return;
     }
 
     switch (deviceContext.state)
@@ -117,8 +127,9 @@ void loop()
         case DeviceState::DownloadingSettings:    HandleDownloadingSettings();    break;
         case DeviceState::UpdatingDisplay:        HandleUpdatingDisplay();        break;
         case DeviceState::CheckingTime:           HandleCheckingTime();           break;
-        case DeviceState::Error:                  HandleError();                  break;
-        default: deviceContext.state = DeviceState::Error;                        break;
+        default: HandleError();                                                   break;
+
+        RenderDiagnosticError();
     }
 
     delay(100);
@@ -140,7 +151,7 @@ void HandleCheckingDashboard()
     {
         // Błąd BIN pozostaje aktywny aż do pobrania
         // prawidłowego obrazu.
-        if (operationError != PanelError::BinaryFile) ClearOperationError();
+        diagnosticsManager.RecordOperationSuccess(diagnosticsManager.GetOperationError() != PanelError::BinaryFile);
 
         deviceContext.state = DeviceState::DownloadingDashboard;
     }
@@ -156,12 +167,8 @@ void HandleDownloadingDashboard()
     {
         SetOperationError(dashboardDownloader.GetLastError());
 
-        if (operationError == PanelError::BinaryFile)
-        {
-            // Pobierz również aktualne metadane.
-            deviceContext.state = DeviceState::CheckingDashboard;
-        }
-
+        if (diagnosticsManager.GetOperationError() == PanelError::BinaryFile) deviceContext.state = DeviceState::CheckingDashboard;
+        
         return;
     }
 
@@ -198,7 +205,7 @@ void HandleUpdatingDisplay()
         // Oczekiwanie na możliwość odświeżenia.
         return;
     }
-    displayedError = PanelError::None;
+    diagnosticsManager.MarkNormalDisplay();
 
     if (!deviceContext.nightModeActive) deviceContext.displayedSha = deviceContext.downloadedSha;
     
@@ -232,7 +239,7 @@ void HandleCheckingTime() {
         deviceContext.state = DeviceState::CheckingDashboard;
         return;
     }
-    if (displayedError != PanelError::None)
+    if (diagnosticsManager.GetDisplayedError() != PanelError::None)
     {
         deviceContext.state = deviceContext.nightModeActive ? DeviceState::DownloadingNighmodeBin : DeviceState::CheckingDashboard;
         return;
@@ -291,86 +298,41 @@ void HandleDownloadingSettings()
     deviceContext.state = DeviceState::CheckingTime;
 }
 
-void HandleError() {
-    Serial.println("==== HandleError() ====");
-    ReportError(PanelError::Internal);
-}
-
-void ReportError(PanelError error)
+void RenderDiagnosticError()
 {
-    if (activeError != error)
-    {
-        activeError = error;
-
-        if (error == PanelError::None) Serial.println("[SYSTEM] Error cleared");
-        else Serial.printf("[ERROR] E%02u\n", static_cast<unsigned>(error));
-    }
+    const PanelError error = diagnosticsManager.GetActiveError();
 
     if (error == PanelError::None) return;
-    if (displayedError == error) return;
+    if (error == diagnosticsManager.GetDisplayedError()) return;
     if (!displayManager.CanRefresh()) return;
 
-    const char* message;
-    const char* troubleshooting;
+    const auto description = DiagnosticsManager::DescribeError(error);
 
-    switch (error)
+    const auto& status = diagnosticsManager.GetSnapshot();
+
+    const String ip = status.wifiConnected ? status.ip.toString() : "Unavailable";
+
+    if (displayManager.DisplayError(description.message, description.troubleshooting, ip, deviceContext.lastDashboardCheck))
     {
-        case PanelError::WiFi:
-            message = "E01 WIFI DISCONNECTED";
-            troubleshooting = "Check router. Auto reconnect active.";
-            break;
-
-        case PanelError::DNS:
-            message = "E02 DNS NOT CONFIGURED";
-            troubleshooting = "Check AdGuard Home configuration.";
-            break;
-
-        case PanelError::NTP:
-            message = "E03 TIME NOT SYNCHRONIZED";
-            troubleshooting = "Check NTP server availability.";
-            break;
-
-        case PanelError::HTTP:
-            message = "E04 HTTP SERVER UNAVAILABLE";
-            troubleshooting = "Check dashboard.rpi and web server.";
-            break;
-
-        case PanelError::JSON:
-            message = "E05 INVALID JSON";
-            troubleshooting = "Check dashboard.json or settings.json.";
-            break;
-
-        case PanelError::BinaryFile:
-            message = "E06 INVALID BINARY FILE";
-            troubleshooting = "Check framebuffer size and checksum.";
-            break;
-
-        default:
-            message = "E99 INTERNAL ERROR";
-            troubleshooting = "Check Serial logs or use OTA.";
-            break;
-    }
-
-    const String ip = networkManager.IsConnected() ? networkManager.GetIP().toString() : "Unavailable";
-
-    if (displayManager.DisplayError(message, troubleshooting, ip, deviceContext.lastDashboardCheck))
-    {
-        displayedError = error;
+        diagnosticsManager.MarkErrorDisplayed(error);
         deviceContext.displayedSha = "";
     }
 }
 
 void SetOperationError(PanelError error)
 {
-    if (error == PanelError::None) error = PanelError::Internal;
-    
-    operationError = error;
-    lastOperationErrorTime = millis();
+    diagnosticsManager.RecordOperationFailure(error);
 
-    if (error == PanelError::Internal) deviceContext.state = DeviceState::Error;
+    if (diagnosticsManager.GetOperationError() == PanelError::Internal) deviceContext.state = DeviceState::Error;
+    
 }
 
 void ClearOperationError()
 {
-    operationError = PanelError::None;
+    diagnosticsManager.RecordOperationSuccess();
+}
+
+void HandleError()
+{
+    SetOperationError(PanelError::Internal);
 }

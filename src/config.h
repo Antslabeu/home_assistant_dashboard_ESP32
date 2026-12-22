@@ -83,4 +83,9 @@ jPXrOBYCIHSTI0rgyNlIheHfu7tvlZRUDPMwRLz1clWjW/8yJngk
     constexpr uint32_t intervalDisplayRefreshMs = 3 * 60 * 1000;                // 3 minutes
     constexpr uint32_t intervalSettingsRefresh  = 30 * 60;                      // 30 minutes
     constexpr uint32_t ErrorRetryIntervalMs     = 30000;                        // 30 seconds
+
+    // diagnostics:
+    constexpr uint32_t DiagnosticsSampleIntervalMs = 5000;
+    constexpr uint32_t DiagnosticsLogIntervalMs    = 60000;
+    constexpr uint32_t DiagnosticsFaultDelayMs     = 15000;
 }

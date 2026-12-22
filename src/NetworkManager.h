@@ -24,6 +24,15 @@ public:
     bool IsDNSConfigured();
 
     IPAddress GetIP();
+    int32_t GetRSSI()
+    {
+        return IsConnected() ? WiFi.RSSI() : 0;
+    }
+
+    IPAddress GetDNS()
+    {
+        return WiFi.dnsIP();
+    }
 
 private:
     NetworkState state = NetworkState::Disconnected;
