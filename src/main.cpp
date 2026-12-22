@@ -21,6 +21,9 @@ void HandleError();
 void HandleDownloadingNighmodeBin();
 void HandleDownloadingSettings();
 
+void ReportError(PanelError error);
+void SetOperationError(PanelError error);
+void ClearOperationError();
 
 DeviceContext deviceContext;
 
@@ -34,7 +37,7 @@ OTAManager otaManager;
 
 PanelError activeError = PanelError::None;
 PanelError displayedError = PanelError::None;
-anelError operationError = PanelError::None;
+PanelError operationError = PanelError::None;
 
 uint32_t lastOperationErrorTime = 0;
 
@@ -136,7 +139,7 @@ void HandleCheckingDashboard()
     {
         // Błąd BIN pozostaje aktywny aż do pobrania
         // prawidłowego obrazu.
-        if (operationError != PanelError::BIN) ClearOperationError();
+        if (operationError != PanelError::BinaryFile) ClearOperationError();
 
         deviceContext.state = DeviceState::DownloadingDashboard;
     }
@@ -152,7 +155,7 @@ void HandleDownloadingDashboard()
     {
         SetOperationError(dashboardDownloader.GetLastError());
 
-        if (operationError == PanelError::BIN)
+        if (operationError == PanelError::BinaryFile)
         {
             // Pobierz również aktualne metadane.
             deviceContext.state = DeviceState::CheckingDashboard;
@@ -183,7 +186,7 @@ void HandleUpdatingDisplay()
 
     if (framebuffer.size() != expectedSize)
     {
-        SetOperationError(PanelError::BIN);
+        SetOperationError(PanelError::BinaryFile);
 
         deviceContext.state = deviceContext.nightModeActive ? DeviceState::DownloadingNighmodeBin : DeviceState::CheckingDashboard;
         return;
@@ -324,7 +327,7 @@ void ReportError(PanelError error)
             troubleshooting = "Check dashboard.json or settings.json.";
             break;
 
-        case PanelError::BIN:
+        case PanelError::BinaryFile:
             message = "E06 INVALID BINARY FILE";
             troubleshooting = "Check framebuffer size and checksum.";
             break;

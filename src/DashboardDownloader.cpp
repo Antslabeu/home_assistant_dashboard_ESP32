@@ -7,6 +7,9 @@
 #include "config.h"
 #include <WiFiClientSecure.h>
 
+#include <mbedtls/md.h>
+#include <ctype.h>
+
 bool DashboardDownloader::DownloadJson(String& json)
 {
     std::vector<uint8_t> downloadedData;
@@ -98,7 +101,7 @@ bool DashboardDownloader::DownloadBin(
     {
         binaryData.clear();
 
-        return Fail(PanelError::BIN, "SHA256 mismatch");
+        return Fail(PanelError::BinaryFile, "SHA256 mismatch");
     }
 
     return true;
@@ -140,7 +143,7 @@ bool DashboardDownloader::DownloadFile(
     lastError = PanelError::None;
     output.clear();
 
-    const PanelError fileError = expectedSize > 0 ? PanelError::BIN : PanelError::JSON;
+    const PanelError fileError = expectedSize > 0 ? PanelError::BinaryFile : PanelError::JSON;
 
     if (WiFi.status() != WL_CONNECTED) return Fail(PanelError::HTTP, "WiFi disconnected");
 
