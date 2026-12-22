@@ -23,13 +23,28 @@ void DisplayManager::Begin()
     );
 
     lastRefreshEndMs = millis();
+
+    lastRefreshEndMs = millis();
+
+    storageReady = preferences.begin("display", false);
+
+    if (storageReady)
+    {
+        savedRefreshEpoch = preferences.getULong64("lastRefresh", 0);
+
+        Serial.printf("[Display] Saved refresh epoch: %llu\n", (unsigned long long)savedRefreshEpoch);
+    }
+    else
+    {
+        Serial.println("[Display] NVS initialization failed");
+    }
 }
 
 
 bool DisplayManager::DisplayBinary(const std::vector<uint8_t>& framebuffer, DeviceContext& deviceContext)
 {
     if (framebuffer.size() != ExpectedImageSize) return false;
-    if (!CanRefresh()) return false;
+    if (!PrepareRefresh()) return false;
 
     deviceContext.lastDisplayUpdate = ClockManager::GetCurrentTimeEpoch();
 
@@ -49,7 +64,7 @@ bool DisplayManager::DisplayBinary(const std::vector<uint8_t>& framebuffer, Devi
     display.refresh();
     display.hibernate();
     PowerOff();
-    lastRefreshEndMs = millis();
+    FinishRefresh();
     deviceContext.lastDisplayUpdate = ClockManager::GetCurrentTimeEpoch();
 
     return true;
@@ -62,7 +77,7 @@ bool DisplayManager::CanRefresh() const
 
 bool DisplayManager::DisplayError(const char* error, const char* troubleshooting, const String& ip, time_t lastCheck)
 {
-    if (!CanRefresh()) return false;
+    if (!PrepareRefresh()) return false;
 
     char lastCheckText[32] = "Never";
 
@@ -125,8 +140,65 @@ bool DisplayManager::DisplayError(const char* error, const char* troubleshooting
 
     display.hibernate();
     PowerOff();
+    FinishRefresh();
 
     lastRefreshEndMs = millis();
 
     return true;
+}
+
+void DisplayManager::RestoreRefreshTimer()
+{
+    if (refreshTimerRestored) return;
+
+    refreshTimerRestored = true;
+
+    const uint64_t nowEpoch = ClockManager::GetCurrentTimeEpoch();
+
+    if (savedRefreshEpoch == 0 || savedRefreshEpoch > nowEpoch)
+    {
+        Serial.println("[Display] Using startup cooldown");
+        return;
+    }
+
+    const uint64_t elapsedSeconds = nowEpoch - savedRefreshEpoch;
+    const uint64_t elapsedMs = (elapsedSeconds > 0 ? elapsedSeconds - 1 : 0) * 1000ULL;
+    const uint32_t creditedTime = elapsedMs >= Config::intervalDisplayRefreshMs ? Config::intervalDisplayRefreshMs : static_cast<uint32_t>(elapsedMs);
+    lastRefreshEndMs = millis() - creditedTime;
+
+    Serial.printf("[Display] Restored elapsed time: %lu ms\n", (unsigned long)creditedTime);
+}
+
+bool DisplayManager::PrepareRefresh()
+{
+    if (!CanRefresh()) return false;
+    if (!storageReady) return false;
+
+    if (preferences.putULong64("lastRefresh", 0) != sizeof(uint64_t))
+    {
+        Serial.println("[Display] NVS write failed");
+        return false;
+    }
+
+    refreshTimerRestored = true;
+    return true;
+}
+
+void DisplayManager::FinishRefresh()
+{
+    lastRefreshEndMs = millis();
+
+    if (!ClockManager::IsTimeValid())
+    {
+        Serial.println("[Display] Time invalid, timestamp not saved");
+        return;
+    }
+
+    const uint64_t epoch = ClockManager::GetCurrentTimeEpoch();
+
+    if (preferences.putULong64("lastRefresh", epoch) == sizeof(uint64_t)) {
+        savedRefreshEpoch = epoch;
+        Serial.println("[Display] Refresh timestamp saved");
+    } 
+    else Serial.println("[Display] Timestamp save failed");
 }

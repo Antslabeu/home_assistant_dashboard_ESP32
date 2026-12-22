@@ -8,7 +8,7 @@ class ClockManager
 
     public:
         void StartSynchronization();
-        bool IsTimeValid();
+        static bool IsTimeValid();
 
         static bool HasElapsed(const time_t since, uint32_t seconds);
         static void GetCurrentTime(tm* output);

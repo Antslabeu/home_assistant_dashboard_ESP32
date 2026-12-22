@@ -68,9 +68,7 @@ bool DashboardDownloader::DownloadSettings(String& json)
     return true;
 }
 
-bool DashboardDownloader::DownloadBin(
-    std::vector<uint8_t>& binaryData,
-    const String& expectedSha)
+bool DashboardDownloader::DownloadBin(std::vector<uint8_t>& binaryData, const String& expectedSha)
 {
     if (!DownloadFile(
         Config::DashboardBinUrl,
@@ -147,7 +145,8 @@ bool DashboardDownloader::DownloadFile(
 
     if (WiFi.status() != WL_CONNECTED) return Fail(PanelError::HTTP, "WiFi disconnected");
 
-    WiFiClient client;
+    WiFiClientSecure client;
+    client.setCACert(Config::CaddyRootCA);
     HTTPClient http;
 
     auto fail = [&](PanelError error, const char* reason)

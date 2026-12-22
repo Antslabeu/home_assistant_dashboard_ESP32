@@ -6,6 +6,7 @@
 #include <vector>
 #include "config.h"
 #include "DeviceContext.h"
+#include <Preferences.h>
 
 
 class DisplayManager
@@ -16,6 +17,12 @@ class DisplayManager
         bool CanRefresh() const;
 
         bool DisplayError(const char* error, const char* troubleshooting, const String& ip, time_t lastCheck);
+        void RestoreRefreshTimer();
+
+        uint64_t GetLastRefreshEpoch() const
+        {
+            return savedRefreshEpoch;
+        }
 
     private:
         static constexpr uint16_t DisplayWidth  = 800;
@@ -38,4 +45,11 @@ class DisplayManager
 
         void PowerOn();
         void PowerOff();
+
+        Preferences preferences;
+        bool storageReady = false;
+        bool refreshTimerRestored = false;
+        uint64_t savedRefreshEpoch = 0;
+        bool PrepareRefresh();
+        void FinishRefresh();
 };

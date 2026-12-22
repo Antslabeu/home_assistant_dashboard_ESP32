@@ -100,6 +100,7 @@ void loop()
         delay(100);
         return;
     }
+    displayManager.RestoreRefreshTimer();
 
     if (activeError != PanelError::None && deviceContext.state != DeviceState::Error)
     {
@@ -242,6 +243,18 @@ void HandleCheckingTime() {
         Serial.println();
         Serial.println("CheckingDashboard at time:");
         ClockManager::PrintTime(currentTime);
+
+        time_t lastRefresh = displayManager.GetLastRefreshEpoch();
+
+        if (lastRefresh > 0)
+        {
+            tm lastRefreshTime = {};
+            localtime_r(&lastRefresh, &lastRefreshTime);
+            Serial.println("Last display refresh:");
+            ClockManager::PrintTime(lastRefreshTime);
+        }
+        else Serial.println("Last display refresh: Unknown");
+        
 
         deviceContext.state = DeviceState::CheckingDashboard;
         return;
