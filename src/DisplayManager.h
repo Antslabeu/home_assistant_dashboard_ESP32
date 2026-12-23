@@ -7,13 +7,14 @@
 #include "config.h"
 #include "DeviceContext.h"
 #include <Preferences.h>
+#include "StatusBarRenderer.h"
 
 
 class DisplayManager
 {
     public:
         void Begin();
-        bool DisplayBinary(const std::vector<uint8_t>& framebuffer, DeviceContext& deviceContext);
+        bool DisplayBinary(const std::vector<uint8_t>& framebuffer, DeviceContext& deviceContext, const DiagnosticSnapshot* status = nullptr);
         bool CanRefresh() const;
 
         bool DisplayError(const char* error, const char* troubleshooting, const String& ip, time_t lastCheck);
@@ -30,10 +31,11 @@ class DisplayManager
 
         uint32_t lastRefreshEndMs = 0;
 
-        static constexpr size_t ExpectedImageSize = (DisplayWidth * DisplayHeight) / 8;
+        static constexpr size_t expectedImageSize = (DisplayWidth * DisplayHeight) / 8;
+
+        StatusBarRenderer statusBarRenderer;
 
         GxEPD2_BW<GxEPD2_750_T7, GxEPD2_750_T7::HEIGHT> display =
-
             GxEPD2_BW<GxEPD2_750_T7, GxEPD2_750_T7::HEIGHT>(
                 GxEPD2_750_T7(
                     Config::Display::PinCs,

@@ -41,9 +41,9 @@ void DisplayManager::Begin()
 }
 
 
-bool DisplayManager::DisplayBinary(const std::vector<uint8_t>& framebuffer, DeviceContext& deviceContext)
+bool DisplayManager::DisplayBinary(const std::vector<uint8_t>& framebuffer, DeviceContext& deviceContext, const DiagnosticSnapshot* status)
 {
-    if (framebuffer.size() != ExpectedImageSize) return false;
+    if (framebuffer.size() != expectedImageSize) return false;
     if (!PrepareRefresh()) return false;
 
     deviceContext.lastDisplayUpdate = ClockManager::GetCurrentTimeEpoch();
@@ -61,6 +61,27 @@ bool DisplayManager::DisplayBinary(const std::vector<uint8_t>& framebuffer, Devi
         false,
         false
     );
+    // Local diagnostic overlay
+    if (status != nullptr && !deviceContext.nightModeActive)
+    {
+        if (statusBarRenderer.Render(*status))
+        {
+            display.writeImage(
+                statusBarRenderer.GetBuffer(),
+                StatusBarRenderer::X,
+                StatusBarRenderer::Y,
+                StatusBarRenderer::Width,
+                StatusBarRenderer::Height,
+                false,
+                false,
+                false
+            );
+        }
+        else
+        {
+            Serial.println("[Display] Status bar rendering failed");
+        }
+    }
     display.refresh();
     display.hibernate();
     PowerOff();

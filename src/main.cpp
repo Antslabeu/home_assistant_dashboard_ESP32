@@ -65,7 +65,7 @@ void loop()
 
     // network handling
     networkManager.Handle();
-    
+
     diagnosticsManager.Update(
         networkManager,
         displayManager,
@@ -200,7 +200,8 @@ void HandleUpdatingDisplay()
         return;
     }
 
-    if (!displayManager.DisplayBinary( framebuffer, deviceContext))
+    const auto& status = diagnosticsManager.GetSnapshot();
+    if (!displayManager.DisplayBinary(framebuffer, deviceContext, &status))
     {
         // Oczekiwanie na możliwość odświeżenia.
         return;
